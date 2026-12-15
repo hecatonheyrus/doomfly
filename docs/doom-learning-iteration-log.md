@@ -260,3 +260,18 @@ outputs in flyjack `outputs/diagnostics/2026-12-15-v7-benchmark/`, ignored here)
 The onset half passes for all four types at 12 (ON cells up, OFF cells down). The offset half fails: no cell overshoots
 its baseline after light off, it only relaxes toward it. The lamina has no rebound either (L1 54 → 30 → 48 Hz), so the
 model has no adaptation that could produce one. Mi4, Mi9, Tm9, T4a and T5a stay silent at every current.
+
+### v7 lamina adaptation (same branch, 2026-12-15, in progress)
+
+`doom_learning_v7/kernel.cpp` (copy of v6; spike-triggered adaptation with a per-neuron jump and a second time
+constant), `brain.py` (`V7Brain`, optional adaptation on L1-L3), `calibration.py` (v6 calibration reused on
+`V7Brain`). Reason: the medulla working point failed the light-step benchmark because nothing in the visual path
+adapts, so there is no light-off rebound. Sources (qualitative only, no step-response numbers): Zheng et al. 2006
+(Drosophila LMCs "phasic", "transient"); Rusanen & Weckstrom 2016 (blowfly L1/L2: fast decay during a step,
+depolarizing light-off transient). Parameters are unconstrained, so the benchmark grid (docstring of `benchmark.py`)
+is an existence test, not a calibration.
+
+Equivalence: with adaptation off, the v7 kernel reproduces the v6 run (current 0) and the first v7 run (current 12)
+spike for spike. Grid stopped by the user after 1 of 9 points: jump 0.25, tau 50 ms fails (Tm2 only passes; L1 has
+no light-off overshoot, 50.3 Hz dark, 45.5 after light). Results copied to flyjack
+`outputs/diagnostics/2026-12-15-v7-lamina-adaptation/`.

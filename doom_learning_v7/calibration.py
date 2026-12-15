@@ -18,9 +18,19 @@ for them here.
 Limits: a constant current on a spiking unit is a stand-in for graded signalling, not measured physiology.
 The benchmark (benchmark.py) tests only the sign of the light-step responses, not their size or timing.
 """
+import functools
 import numpy as np
 from doom_learning.common import annotations
-from doom_learning_v6.calibration import calibrated_brain as v6_calibrated_brain
+import doom_learning_v6.calibration as v6c
+from .brain import V7Brain
+
+
+def v6_calibrated_brain(eta=.001, **brain_kwargs):
+    """Run v6's own calibration on a V7Brain, so the v6 currents and targets are reused, not copied."""
+    original = v6c.VisualMemoryBrain
+    v6c.VisualMemoryBrain = functools.partial(V7Brain, **brain_kwargs)
+    try: return v6c.calibrated_brain(eta=eta)
+    finally: v6c.VisualMemoryBrain = original
 
 MEDULLA_TYPES = ('Mi1', 'Tm3', 'Tm1', 'Tm2')
 MEDULLA_CURRENT = 12.  # same as the lamina bias in doom_learning_v6.brain.MemoryBrain._neural_step
@@ -31,8 +41,13 @@ def medulla_cells(b):
     return np.flatnonzero(a.type.isin(MEDULLA_TYPES).to_numpy())
 
 
-def calibrated_brain(eta=.001, medulla_current=MEDULLA_CURRENT):
-    b = v6_calibrated_brain(eta=eta)
+def calibrated_brain(eta=.001, medulla_current=MEDULLA_CURRENT, lamina_adaptation_jump=0., lamina_adaptation_tau=100.):
+    """lamina_adaptation_jump=0 (default) is the v7 medulla working point alone, on the v6 dynamics."""
+    b = v6_calibrated_brain(eta=eta, lamina_adaptation_jump=lamina_adaptation_jump, lamina_adaptation_tau=lamina_adaptation_tau)
+    return apply_medulla(b, medulla_current)
+
+
+def apply_medulla(b, medulla_current=MEDULLA_CURRENT):
     ix = medulla_cells(b)
     if np.any(b.tonic[ix] != 0): raise ValueError('v6 already sets current on a medulla cell')
     b.tonic[ix] = medulla_current
@@ -40,5 +55,6 @@ def calibrated_brain(eta=.001, medulla_current=MEDULLA_CURRENT):
         'medulla_types': list(MEDULLA_TYPES), 'medulla_cells': int(len(ix)), 'medulla_current': float(medulla_current),
         'medulla_evidence': 'https://doi.org/10.1038/nature13427',
         'medulla_limits': 'Constant current equal to the lamina bias, not fitted; a stand-in for graded signalling. '
-                          'Tested on the sign of light-step responses only.'}
+                          'Tested on the sign of light-step responses only.',
+        'lamina_adaptation_jump': float(getattr(b, 'lamina_adaptation_jump', 0.)), 'lamina_adaptation_tau': float(getattr(b, 'lamina_adaptation_tau', 0.))}
     return b
