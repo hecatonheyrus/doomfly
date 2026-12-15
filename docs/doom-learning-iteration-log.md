@@ -241,3 +241,22 @@ Distinguish training from evaluation or the fixed baseline, document what change
 and what stays fixed, and link the supporting evidence and limitations. Verify
 the published explanation against that release's code and configuration. Keep
 the explanation brief and accessible, with the site's scientific/gamer voice.
+
+## v7 candidate: medulla working point (branch v7-medulla-baseline, 2026-12-15)
+
+`doom_learning_v7`: v6 calibrated brain plus a constant current of 12 (the lamina bias, not fitted) on Mi1, Tm3,
+Tm1 and Tm2. Reason and evidence: flyjack `docs/RESULTS.md` 2026-12-15 and Behnia et al. 2014. v6 is unchanged.
+
+Light-step benchmark (`doom_learning_v7/benchmark.py`, criterion fixed in its docstring;
+outputs in flyjack `outputs/diagnostics/2026-12-15-v7-benchmark/`, ignored here): **fails**. Rates in Hz per cell:
+
+| Current | Mi1 base / onset / offset | Tm3 | Tm1 | Tm2 | Pass |
+|---|---|---|---|---|---|
+| 0 (v6) | 0 / 0 / 0 | 0 / 0 / 0 | 0.1 / 0.2 / 0.1 | 0 / 0 / 0 | no |
+| 8 | 0 / 1.3 / 1.1 | 0 / 5.8 / 2.8 | 10.8 / 7.7 / 9.8 | 3.9 / 2.4 / 4.3 | Tm2 only |
+| 10 | 0.8 / 4.7 / 2.5 | 2.8 / 14.4 / 6.3 | 15.1 / 9.7 / 13.1 | 8.7 / 5.2 / 7.8 | no |
+| **12 (preregistered)** | 2.8 / 8.0 / 4.9 | 10.7 / 23.1 / 14.3 | 18.2 / 11.7 / 15.2 | 12.7 / 7.6 / 10.7 | no |
+
+The onset half passes for all four types at 12 (ON cells up, OFF cells down). The offset half fails: no cell overshoots
+its baseline after light off, it only relaxes toward it. The lamina has no rebound either (L1 54 → 30 → 48 Hz), so the
+model has no adaptation that could produce one. Mi4, Mi9, Tm9, T4a and T5a stay silent at every current.
