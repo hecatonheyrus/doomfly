@@ -40,7 +40,16 @@ is reported separately. It is not part of pass or pass_transient, and the medull
 gives the time course of the Behnia et al. medulla transients. on50/off50 are also reported for every type, as
 description only.
 
-Usage: python -m doom_learning_v7.benchmark [out.jsonl] [spec ...]; spec = current[:jump[:tau]]
+Synaptic depression (2026-12-16, written before any depression run). Short-term depression on photoreceptor ->
+L1-L3 edges (brain.py). Its two parameters have no quantitative source, so this is again an existence test. The
+primary test is the lamina check above, since the mechanism acts there; the medulla verdicts are reported beside it.
+The mechanism "can make LMC transients" if at least one grid point passes the lamina check; no point is adopted.
+Grid: depression_use in {0.05, 0.2, 0.5} x depression_tau in {50, 200, 800} ms, medulla current 12, lamina
+adaptation off. The use values span a weak to a strong depletion per spike; the tau values span the tens of ms of
+blowfly LMC transients (Juusola et al. 1995) up to slow recovery. Equivalence check first: 12:0:100:0:200 must
+reproduce the 10 ms run of 12:0:100 (fine.jsonl) spike for spike.
+
+Usage: python -m doom_learning_v7.benchmark [out.jsonl] [spec ...]; spec = current[:jump[:tau[:use[:rec]]]]
 """
 import json, sys, time, numpy as np
 from pathlib import Path
@@ -89,8 +98,9 @@ def rescore(path):
         for k in ON: print('  %-4s' % k, {x: round(y, 1) for x, y in R[k].items()})
 
 
-def run(current, out, jump=0., tau=100.):
-    b = calibrated_brain(medulla_current=current, lamina_adaptation_jump=jump, lamina_adaptation_tau=tau); b.weights_frozen = True
+def run(current, out, jump=0., tau=100., use=0., rec=200.):
+    b = calibrated_brain(medulla_current=current, lamina_adaptation_jump=jump, lamina_adaptation_tau=tau,
+                         depression_use=use, depression_tau=rec); b.weights_frozen = True
     t = annotations(b.ids).type.fillna('').to_numpy(); ix = {k: np.flatnonzero(t == k) for k in SHOW}
     dark, white = frame_for('black'), frame_for('white'); b.reset(); st = time.perf_counter()
     per10 = {k: [] for k in SHOW}  # spikes per 10 ms per type
@@ -98,13 +108,14 @@ def run(current, out, jump=0., tau=100.):
         c, _ = b.rgb_step(white if 200 <= s < 300 else dark, 10, learning=False); c = np.asarray(c)
         for k, v in ix.items(): per10[k].append(int(c[v].sum()))
     per = {k: [sum(x[i:i + 10]) for i in range(0, 400, 10)] for k, x in per10.items()}
-    r = {'medulla_current': current, 'lamina_adaptation_jump': jump, 'lamina_adaptation_tau': tau, 'preregistered': current == MEDULLA_CURRENT and jump == 0, 'cells': {k: len(v) for k, v in ix.items()},
+    r = {'medulla_current': current, 'lamina_adaptation_jump': jump, 'lamina_adaptation_tau': tau, 'depression_use': use, 'depression_tau': rec,
+         'depressing_edges': int(b.depress_edge.sum()), 'preregistered': current == MEDULLA_CURRENT and jump == 0 and use == 0, 'cells': {k: len(v) for k, v in ix.items()},
          'rates_hz': rates(per, {k: len(v) for k, v in ix.items()}, per10),
          'per_100ms': per, 'per_10ms': per10, 'wall': time.perf_counter() - st}
     R = r['rates_hz']
     r.update(score(R))
     with open(out, 'a') as f: f.write(json.dumps(r) + '\n')
-    print(f"current {current} jump {jump} tau {tau} pass {r['pass']} {r['pass_by_type']} pass_transient {r['pass_transient']} lamina {r['lamina_transient_by_type']} wall {r['wall']:.0f}s", flush=True)
+    print(f"current {current} jump {jump} tau {tau} use {use} rec {rec} pass {r['pass']} {r['pass_by_type']} pass_transient {r['pass_transient']} lamina {r['lamina_transient_by_type']} wall {r['wall']:.0f}s", flush=True)
     for k in SHOW: print('  %-4s' % k, {x: round(y, 1) for x, y in R[k].items()}, flush=True)
     return r
 

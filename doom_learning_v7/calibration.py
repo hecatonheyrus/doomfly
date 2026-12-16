@@ -41,9 +41,11 @@ def medulla_cells(b):
     return np.flatnonzero(a.type.isin(MEDULLA_TYPES).to_numpy())
 
 
-def calibrated_brain(eta=.001, medulla_current=MEDULLA_CURRENT, lamina_adaptation_jump=0., lamina_adaptation_tau=100.):
-    """lamina_adaptation_jump=0 (default) is the v7 medulla working point alone, on the v6 dynamics."""
-    b = v6_calibrated_brain(eta=eta, lamina_adaptation_jump=lamina_adaptation_jump, lamina_adaptation_tau=lamina_adaptation_tau)
+def calibrated_brain(eta=.001, medulla_current=MEDULLA_CURRENT, lamina_adaptation_jump=0., lamina_adaptation_tau=100.,
+                     depression_use=0., depression_tau=200.):
+    """lamina_adaptation_jump=0 and depression_use=0 (defaults) are the v7 medulla working point alone, on v6 dynamics."""
+    b = v6_calibrated_brain(eta=eta, lamina_adaptation_jump=lamina_adaptation_jump, lamina_adaptation_tau=lamina_adaptation_tau,
+                            depression_use=depression_use, depression_tau=depression_tau)
     return apply_medulla(b, medulla_current)
 
 
@@ -56,5 +58,6 @@ def apply_medulla(b, medulla_current=MEDULLA_CURRENT):
         'medulla_evidence': 'https://doi.org/10.1038/nature13427',
         'medulla_limits': 'Constant current equal to the lamina bias, not fitted; a stand-in for graded signalling. '
                           'Tested on the sign of light-step responses only.',
-        'lamina_adaptation_jump': float(getattr(b, 'lamina_adaptation_jump', 0.)), 'lamina_adaptation_tau': float(getattr(b, 'lamina_adaptation_tau', 0.))}
+        'lamina_adaptation_jump': float(getattr(b, 'lamina_adaptation_jump', 0.)), 'lamina_adaptation_tau': float(getattr(b, 'lamina_adaptation_tau', 0.)),
+        'depression_use': float(getattr(b, 'depression_use', 0.)), 'depression_tau': float(getattr(b, 'depression_tau', 0.))}
     return b

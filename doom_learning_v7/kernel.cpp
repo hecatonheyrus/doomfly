@@ -1,6 +1,9 @@
 // v7: copy of the v6 kernel. Only change: spike-triggered adaptation uses a per-neuron jump
 // (adapt_jump; KCs keep the v6 value) and a per-neuron time-constant class (0: adaptation_tau,
 // 1: adaptation_tau2, used for lamina L1-L3). With adapt_jump zero outside KCs it equals v6.
+// Second v7 option: short-term depression on flagged edges (photoreceptor -> L1-L3). Each flagged presynaptic
+// neuron has a resource in (0,1] that recovers toward 1 with depress_tau; a delivered spike scales flagged edges
+// by the resource, then uses depress_use of it. With depress_use zero the depression code is skipped.
 // Experimental dopamine-gated KC-to-MBON11 depression.
 // Baseline integration is copied without changing its timestep/schedule.
 // PPL101 edges deliver a modeled modulatory trace instead of fast excitation.
@@ -20,7 +23,8 @@ extern "C" void memory_advance(
  const float* baseline_weight,const float* dan_gain,float eta,float tau_elig_ms,float floor_fraction,
  int learning_enabled,float* modulation,int64_t* modulation_last,const uint8_t* modulation_mask,const float* rest,
  float* adaptation,float adaptation_jump,float adaptation_tau,
- const float* adapt_jump,const uint8_t* adapt_class,float adaptation_tau2) {
+ const float* adapt_jump,const uint8_t* adapt_class,float adaptation_tau2,
+ const uint8_t* depress_pre,const uint8_t* depress_edge,float* resource,int64_t* resource_last,float depress_use,float depress_tau) {
  const int delay=std::lround(1.8f/dt),rfc=std::lround(2.2f/dt),slots=delay+1;
  float av[1024],ag[1024],aa1[1024],aa2[1024];
  for(int i=0;i<1024;i++){av[i]=std::exp(-dt*i/20.f);ag[i]=std::exp(-dt*i/5.f);aa1[i]=std::exp(-dt*i/adaptation_tau);aa2[i]=std::exp(-dt*i/adaptation_tau2);}
@@ -85,9 +89,14 @@ extern "C" void memory_advance(
        }
        continue;
      }
+     float resource_x=1.f;
+     if(depress_use>0.f && depress_pre[i]){
+       resource[i]=1.f-(1.f-resource[i])*std::exp(-dt*(*clock-resource_last[i])/depress_tau);resource_last[i]=*clock;
+       resource_x=resource[i];resource[i]-=depress_use*resource_x;
+     }
      for(int64_t e=ptr[i];e<ptr[i+1];e++){
        const int j=post[e];evolve(j,*clock,drive[j]);
-       if(refractory[j]==0){g[j]+=weight[e];awaken(j);}
+       if(refractory[j]==0){g[j]+=(depress_use>0.f && depress_edge[e])?weight[e]*resource_x:weight[e];awaken(j);}
      }
    }
    queue_count[slot]=0;

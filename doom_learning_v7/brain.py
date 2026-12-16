@@ -7,6 +7,12 @@ a depolarizing light-off transient (Rusanen & Weckstrom 2016, J Neurophysiol 115
 attributed there in part to the cells' own K+ conductances and to adaptation at the photoreceptor synapse.
 Neither source gives step-response numbers, so lamina_adaptation_jump and lamina_adaptation_tau are unconstrained
 by data. With lamina_adaptation_jump=0 the model equals v6 (KCs keep the v6 adaptation).
+
+Second option (2026-12-16): short-term depression on every edge from a light-driven photoreceptor (R1-R6 retina,
+mapped R8p/R8y) onto L1-L3. In the blowfly, the fast LMC on/off transient is made at this synapse, not inherited from
+photoreceptor adaptation (Juusola, Uusitalo & Weckstrom 1995, J Gen Physiol 105:117, doi:10.1085/jgp.105.1.117).
+depression_use (fraction of resource used per spike) and depression_tau (recovery, ms) have no quantitative source.
+With depression_use=0 the depression code is skipped and the model equals v7 without it.
 """
 import ctypes as C, hashlib, json, subprocess, sys
 from pathlib import Path
@@ -35,22 +41,36 @@ def build():
 
 
 class V7Brain(VisualMemoryBrain):
-    def __init__(self, *, lamina_adaptation_jump=0., lamina_adaptation_tau=100., **kwargs):
+    def __init__(self, *, lamina_adaptation_jump=0., lamina_adaptation_tau=100., depression_use=0., depression_tau=200., **kwargs):
         super().__init__(**kwargs)
         if not np.isfinite(lamina_adaptation_jump) or lamina_adaptation_jump < 0: raise ValueError('Invalid lamina adaptation jump')
         if not np.isfinite(lamina_adaptation_tau) or lamina_adaptation_tau <= 20: raise ValueError('Lamina adaptation tau must exceed 20 ms')
         self.build = build(); lib = C.CDLL(str(LIBRARY)); adv = lib.memory_advance
-        adv.argtypes = list(self.advance.argtypes) + [C.c_void_p, C.c_void_p, C.c_float]; adv.restype = None
+        if not np.isfinite(depression_use) or not 0 <= depression_use < 1: raise ValueError('Depression use must be in [0, 1)')
+        if not np.isfinite(depression_tau) or depression_tau <= 0: raise ValueError('Depression tau must be positive')
+        adv.argtypes = list(self.advance.argtypes) + [C.c_void_p, C.c_void_p, C.c_float] + [C.c_void_p] * 4 + [C.c_float, C.c_float]; adv.restype = None
         self.lamina_adaptation_jump = float(lamina_adaptation_jump); self.lamina_adaptation_tau = float(lamina_adaptation_tau)
         self.adapt_jump = np.zeros(self.n, dtype=np.float32); self.adapt_class = np.zeros(self.n, dtype=np.uint8)
         self.adapt_jump[self.circuit['kc_mask'].astype(bool)] = self.adaptation_jump
         t = annotations(self.ids).type.fillna('').to_numpy()
         self.lamina_adapting = np.flatnonzero(np.isin(t, LAMINA_ADAPTING))
         self.adapt_jump[self.lamina_adapting] = self.lamina_adaptation_jump; self.adapt_class[self.lamina_adapting] = 1
+        self.depression_use = float(depression_use); self.depression_tau = float(depression_tau)
+        photoreceptors = np.unique(np.r_[self.retina, self.r8]).astype(np.int64)
+        lamina = np.zeros(self.n, dtype=bool); lamina[self.lamina_adapting] = True
+        self.depress_pre = np.zeros(self.n, dtype=np.uint8); self.depress_edge = np.zeros(len(self.post), dtype=np.uint8)
+        for i in photoreceptors:
+            a, z = self.ptr[i], self.ptr[i + 1]; hit = lamina[self.post[a:z]]
+            if hit.any(): self.depress_edge[a:z] = hit; self.depress_pre[i] = 1
+        self.resource = np.ones(self.n, dtype=np.float32); self.resource_last = np.zeros(self.n, dtype=np.int64)
+        for k in ('resource', 'resource_last'): self.fields.append(k); self.initial[k] = getattr(self, k).copy()
         self._adv7 = adv
-        self.advance = lambda *a: adv(*a, self.adapt_jump.ctypes.data, self.adapt_class.ctypes.data, self.lamina_adaptation_tau)
+        self.advance = lambda *a: adv(*a, self.adapt_jump.ctypes.data, self.adapt_class.ctypes.data, self.lamina_adaptation_tau,
+                                      self.depress_pre.ctypes.data, self.depress_edge.ctypes.data, self.resource.ctypes.data,
+                                      self.resource_last.ctypes.data, self.depression_use, self.depression_tau)
 
     def configuration_signature(self):
         from doom_learning.common import digest
         return {**super().configuration_signature(), 'adapt_jump': digest(self.adapt_jump), 'adapt_class': digest(self.adapt_class),
-                'lamina_adaptation_tau': self.lamina_adaptation_tau, 'kernel_sha256': self.build['source_sha256']}
+                'lamina_adaptation_tau': self.lamina_adaptation_tau, 'depress_edge': digest(self.depress_edge),
+                'depression_use': self.depression_use, 'depression_tau': self.depression_tau, 'kernel_sha256': self.build['source_sha256']}

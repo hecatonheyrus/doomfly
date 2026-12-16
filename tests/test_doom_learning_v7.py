@@ -39,7 +39,7 @@ def test_v7_kernel_differs_from_v6_only_in_adaptation():
     v6 = Path(doom_learning_v6.__file__).with_name('kernel.cpp').read_text().splitlines()
     v7 = Path(doom_learning_v7.__file__).with_name('kernel.cpp').read_text().splitlines()
     changed = [l for l in v7 if l not in v6]
-    assert all('adapt' in l or 'aa1' in l or l.startswith('//') for l in changed), changed
+    assert all('adapt' in l or 'aa1' in l or 'depress' in l or 'resource' in l or l.startswith('//') for l in changed), changed
 
 
 def test_v6_calibration_source_is_untouched():
@@ -77,3 +77,11 @@ def test_lamina_check_uses_10ms_windows_and_stays_out_of_pass():
     per10['L2'][200:205] = [1] * 5  # L2 loses its on-transient
     s = score(rates(per, cells, per10)); assert not s['lamina_transient'] and s['lamina_transient_by_type']['L3']
     assert 'lamina_transient' not in score(rates(per, cells))  # old 100 ms records: no lamina verdict
+
+
+def test_depression_kernel_is_skipped_when_use_is_zero():
+    from pathlib import Path
+    import doom_learning_v7
+    src = Path(doom_learning_v7.__file__).with_name('kernel.cpp').read_text()
+    assert 'if(depress_use>0.f && depress_pre[i])' in src
+    assert '(depress_use>0.f && depress_edge[e])?weight[e]*resource_x:weight[e]' in src
