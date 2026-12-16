@@ -26,6 +26,20 @@ onset, and depolarized strongly at light offset"), not their time course. No min
 reports voltage, so there is no source for a rate margin. Strict inequalities, as in the original.
 Existing results are rescored from their stored per_100ms counts: python -m doom_learning_v7.benchmark --rescore file.jsonl
 
+Time resolution (added 2026-12-16, written before any 10 ms run had been seen). Runs now record per_10ms counts
+(400 bins); per_100ms is their sum. The brain integrates in 10 ms chunks whatever the call length
+(doom_learning_v6 step/rgb_step), so this changes no dynamics; it is checked by reproducing earlier per_100ms
+spike for spike. Fly LMC on/off transients last tens of ms (Juusola, Uusitalo & Weckstrom 1995, J Gen Physiol
+105:117, blowfly: "transient on-off-phasic polarizations" that "rapidly decayed towards the plateau"), too short
+for 100 ms bins. Lamina check, with on50 = 2.00-2.05 s and off50 = 3.00-3.05 s:
+  L1 and L2:  on50 rate < light_sustained rate AND off50 rate > late_dark rate
+  L3:         off50 rate > late_dark rate only (blowfly L3: "maintained hyperpolarization ... with a pronounced
+              light-off spike", Rusanen & Weckstrom 2016, J Neurophysiol 115:2052)
+(Light lowers L1-L3 rates in this model, which matches the LMC hyperpolarization at light onset.) This lamina check
+is reported separately. It is not part of pass or pass_transient, and the medulla windows are unchanged: no source
+gives the time course of the Behnia et al. medulla transients. on50/off50 are also reported for every type, as
+description only.
+
 Usage: python -m doom_learning_v7.benchmark [out.jsonl] [spec ...]; spec = current[:jump[:tau]]
 """
 import json, sys, time, numpy as np
@@ -38,11 +52,17 @@ ON, OFF = ('Mi1', 'Tm3'), ('Tm1', 'Tm2')
 SHOW = ON + OFF + ('L1', 'L2', 'L3', 'Mi4', 'Mi9', 'Tm9', 'T4a', 'T5a')
 
 
-def rates(per, cells):
-    """Hz per cell for each type in each window, from spikes per 100 ms (40 steps)."""
+LAMINA_ONOFF, LAMINA_OFF = ('L1', 'L2'), ('L3',)
+
+
+def rates(per, cells, per10=None):
+    """Hz per cell for each type in each window, from spikes per 100 ms (40 bins) and, if given, per 10 ms (400)."""
     rate = lambda k, a, z: sum(per[k][a:z]) / cells[k] / ((z - a) / 10)
-    return {k: {'baseline': rate(k, 10, 20), 'onset': rate(k, 20, 22), 'offset': rate(k, 30, 32),
-                'light_sustained': rate(k, 22, 30), 'late_dark': rate(k, 32, 40)} for k in per}
+    R = {k: {'baseline': rate(k, 10, 20), 'onset': rate(k, 20, 22), 'offset': rate(k, 30, 32),
+             'light_sustained': rate(k, 22, 30), 'late_dark': rate(k, 32, 40)} for k in per}
+    if per10 is not None:
+        for k in per: R[k].update(on50=sum(per10[k][200:205]) / cells[k] / .05, off50=sum(per10[k][300:305]) / cells[k] / .05)
+    return R
 
 
 def score(R):
@@ -51,13 +71,18 @@ def score(R):
             **{k: R[k]['onset'] < R[k]['baseline'] and R[k]['offset'] > R[k]['baseline'] for k in OFF}}
     trans = {k: sign[k] and (k not in ON or (R[k]['onset'] > R[k]['light_sustained'] and R[k]['offset'] < R[k]['late_dark']))
              for k in sign}
-    return {'pass_by_type': sign, 'pass': all(sign.values()),
-            'pass_transient_by_type': trans, 'pass_transient': all(trans.values())}
+    out = {'pass_by_type': sign, 'pass': all(sign.values()),
+           'pass_transient_by_type': trans, 'pass_transient': all(trans.values())}
+    if all('on50' in R.get(k, {}) for k in LAMINA_ONOFF + LAMINA_OFF):
+        lam = {**{k: R[k]['on50'] < R[k]['light_sustained'] and R[k]['off50'] > R[k]['late_dark'] for k in LAMINA_ONOFF},
+               **{k: R[k]['off50'] > R[k]['late_dark'] for k in LAMINA_OFF}}
+        out.update(lamina_transient_by_type=lam, lamina_transient=all(lam.values()))
+    return out
 
 
 def rescore(path):
     for line in open(path):
-        r = json.loads(line); R = rates({k: r['per_100ms'][k] for k in SHOW}, r['cells']); sc = score(R)
+        r = json.loads(line); R = rates({k: r['per_100ms'][k] for k in SHOW}, r['cells'], r.get('per_10ms')); sc = score(R)
         assert sc['pass_by_type'] == r['pass_by_type'], 'rescore disagrees with the stored original criterion'
         print(f"current {r['medulla_current']} jump {r['lamina_adaptation_jump']} tau {r['lamina_adaptation_tau']} "
               f"pass {sc['pass']} pass_transient {sc['pass_transient']} {sc['pass_transient_by_type']}")
@@ -68,17 +93,18 @@ def run(current, out, jump=0., tau=100.):
     b = calibrated_brain(medulla_current=current, lamina_adaptation_jump=jump, lamina_adaptation_tau=tau); b.weights_frozen = True
     t = annotations(b.ids).type.fillna('').to_numpy(); ix = {k: np.flatnonzero(t == k) for k in SHOW}
     dark, white = frame_for('black'), frame_for('white'); b.reset(); st = time.perf_counter()
-    per = {k: [] for k in SHOW}  # spikes per 100 ms per type
-    for s in range(40):
-        c, _ = b.rgb_step(white if 20 <= s < 30 else dark, 100, learning=False); c = np.asarray(c)
-        for k, v in ix.items(): per[k].append(int(c[v].sum()))
+    per10 = {k: [] for k in SHOW}  # spikes per 10 ms per type
+    for s in range(400):
+        c, _ = b.rgb_step(white if 200 <= s < 300 else dark, 10, learning=False); c = np.asarray(c)
+        for k, v in ix.items(): per10[k].append(int(c[v].sum()))
+    per = {k: [sum(x[i:i + 10]) for i in range(0, 400, 10)] for k, x in per10.items()}
     r = {'medulla_current': current, 'lamina_adaptation_jump': jump, 'lamina_adaptation_tau': tau, 'preregistered': current == MEDULLA_CURRENT and jump == 0, 'cells': {k: len(v) for k, v in ix.items()},
-         'rates_hz': rates(per, {k: len(v) for k, v in ix.items()}),
-         'per_100ms': per, 'wall': time.perf_counter() - st}
+         'rates_hz': rates(per, {k: len(v) for k, v in ix.items()}, per10),
+         'per_100ms': per, 'per_10ms': per10, 'wall': time.perf_counter() - st}
     R = r['rates_hz']
     r.update(score(R))
     with open(out, 'a') as f: f.write(json.dumps(r) + '\n')
-    print(f"current {current} jump {jump} tau {tau} pass {r['pass']} {r['pass_by_type']} pass_transient {r['pass_transient']} wall {r['wall']:.0f}s", flush=True)
+    print(f"current {current} jump {jump} tau {tau} pass {r['pass']} {r['pass_by_type']} pass_transient {r['pass_transient']} lamina {r['lamina_transient_by_type']} wall {r['wall']:.0f}s", flush=True)
     for k in SHOW: print('  %-4s' % k, {x: round(y, 1) for x, y in R[k].items()}, flush=True)
     return r
 

@@ -60,3 +60,20 @@ def test_transience_criterion_is_stricter_and_only_on_mi1_tm3():
     s = score(no_dip); assert s['pass'] and not s['pass_transient']
     wrong_sign = {**transient, 'Tm1': {**off_ok, 'offset': 4}}
     s = score(wrong_sign); assert not s['pass'] and not s['pass_transient']
+
+
+def test_lamina_check_uses_10ms_windows_and_stays_out_of_pass():
+    from doom_learning_v7.benchmark import rates, score
+    cells = {k: 1 for k in ('Mi1', 'Tm3', 'Tm1', 'Tm2', 'L1', 'L2', 'L3')}
+    flat = [1] * 400
+    per10 = {k: list(flat) for k in cells}
+    for k in ('L1', 'L2'):
+        per10[k][200:205] = [0] * 5; per10[k][300:305] = [3] * 5  # on dip, off overshoot
+    per10['L3'][300:305] = [3] * 5
+    per = {k: [sum(x[i:i + 10]) for i in range(0, 400, 10)] for k, x in per10.items()}
+    R = rates(per, cells, per10)
+    assert R['L1']['on50'] == 0 and R['L1']['off50'] == 300  # 3 spikes per 10 ms = 300 Hz
+    s = score(R); assert s['lamina_transient'] and not s['pass']  # lamina result does not feed the medulla pass
+    per10['L2'][200:205] = [1] * 5  # L2 loses its on-transient
+    s = score(rates(per, cells, per10)); assert not s['lamina_transient'] and s['lamina_transient_by_type']['L3']
+    assert 'lamina_transient' not in score(rates(per, cells))  # old 100 ms records: no lamina verdict
