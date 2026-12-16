@@ -46,3 +46,17 @@ def test_v6_calibration_source_is_untouched():
     import inspect
     from doom_learning_v6 import calibration as v6
     assert 'medulla' not in inspect.getsource(v6) and 'lamina_adaptation' not in inspect.getsource(v6)
+
+
+def test_transience_criterion_is_stricter_and_only_on_mi1_tm3():
+    from doom_learning_v7.benchmark import score
+    on = lambda o, ls, off, ld: {'baseline': 5, 'onset': o, 'light_sustained': ls, 'offset': off, 'late_dark': ld}
+    off_ok = {'baseline': 5, 'onset': 3, 'light_sustained': 3, 'offset': 6, 'late_dark': 6}  # sustained OFF: still passes
+    transient = {'Mi1': on(9, 6, 3, 5), 'Tm3': on(9, 6, 3, 5), 'Tm1': off_ok, 'Tm2': off_ok}
+    s = score(transient); assert s['pass'] and s['pass_transient']
+    sustained = {**transient, 'Mi1': on(9, 9, 3, 5)}  # onset == sustained: sign passes, transience fails
+    s = score(sustained); assert s['pass'] and not s['pass_transient'] and s['pass_transient_by_type']['Tm3']
+    no_dip = {**transient, 'Tm3': on(9, 6, 3, 3)}  # offset not below the later dark rate
+    s = score(no_dip); assert s['pass'] and not s['pass_transient']
+    wrong_sign = {**transient, 'Tm1': {**off_ok, 'offset': 4}}
+    s = score(wrong_sign); assert not s['pass'] and not s['pass_transient']
