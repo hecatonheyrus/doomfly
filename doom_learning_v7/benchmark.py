@@ -92,6 +92,17 @@ def rates(per, cells, per10=None):
     return R
 
 
+def lamina_robust(per10):
+    """Lamina check with a noise margin (2026-12-17, written before any dark-drive run): the on50 count must be below
+    every 50 ms window of sustained light (start bins 220-295) and the off50 count above every 50 ms window of late dark
+    (start bins 320-395). Prompted by the nominal 9-spike L1 pass at 0.5/200 in input-filter.jsonl."""
+    w = lambda x, a, z: [sum(x[i:i + 5]) for i in range(a, z)]
+    on = {k: sum(per10[k][200:205]) < min(w(per10[k], 220, 296)) for k in LAMINA_ONOFF}
+    off = {k: sum(per10[k][300:305]) > max(w(per10[k], 320, 396)) for k in LAMINA_ONOFF + LAMINA_OFF}
+    by = {**{k: on[k] and off[k] for k in LAMINA_ONOFF}, **{k: off[k] for k in LAMINA_OFF}}
+    return {'lamina_robust_by_type': by, 'lamina_robust': all(by.values())}
+
+
 def off_latency(x):
     """ms from light-off to the first 10 ms bin reaching the midpoint of the sustained-light and late-dark counts."""
     mid = (sum(x[220:300]) / 80 + sum(x[320:400]) / 80) / 2; up = mid >= sum(x[220:300]) / 80
@@ -124,11 +135,13 @@ def rescore(path):
         for k in ON: print('  %-4s' % k, {x: round(y, 1) for x, y in R[k].items()})
 
 
-def run(current, out, jump=0., tau=100., use=0., rec=200., filt=0.):
+def run(current, out, jump=0., tau=100., use=0., rec=200., filt=0., brain=None, extra=None):
     pf = {0.: 'luminance', 1.: 'drive'}[filt]
-    b = calibrated_brain(medulla_current=current, lamina_adaptation_jump=jump, lamina_adaptation_tau=tau,
+    b = brain or calibrated_brain(medulla_current=current, lamina_adaptation_jump=jump, lamina_adaptation_tau=tau,
                          depression_use=use, depression_tau=rec, photoreceptor_filter=pf); b.weights_frozen = True
+    if brain is not None: assert (b.photoreceptor_filter, b.depression_use, b.depression_tau) == (pf, use, rec)
     t = annotations(b.ids).type.fillna('').to_numpy(); ix = {k: np.flatnonzero(t == k) for k in SHOW}
+    ix['R1-6'] = np.asarray(b.retina); ix['R8'] = np.asarray(b.r8)  # light-driven photoreceptors, described only
     dark, white = frame_for('black'), frame_for('white'); b.reset(); st = time.perf_counter()
     per10 = {k: [] for k in SHOW}  # spikes per 10 ms per type
     for s in range(400):
@@ -138,13 +151,14 @@ def run(current, out, jump=0., tau=100., use=0., rec=200., filt=0.):
     r = {'medulla_current': current, 'lamina_adaptation_jump': jump, 'lamina_adaptation_tau': tau, 'depression_use': use, 'depression_tau': rec,
          'depressing_edges': int(b.depress_edge.sum()), 'preregistered': current == MEDULLA_CURRENT and jump == 0 and use == 0 and filt == 0, 'cells': {k: len(v) for k, v in ix.items()},
          'rates_hz': rates(per, {k: len(v) for k, v in ix.items()}, per10),
-         'photoreceptor_filter': pf, 'off_latency_ms': {k: off_latency(per10[k]) for k in ('L1', 'L2', 'L3')},
+         'photoreceptor_filter': pf, 'photoreceptor_dark_drive': b.photoreceptor_dark_drive, 'lamina_bias': b.lamina_bias,
+         **(extra or {}), 'off_latency_ms': {k: off_latency(per10[k]) for k in ('L1', 'L2', 'L3')},
          'per_100ms': per, 'per_10ms': per10, 'wall': time.perf_counter() - st}
     R = r['rates_hz']
-    r.update(score(R))
+    r.update(score(R)); r.update(lamina_robust(per10))
     with open(out, 'a') as f: f.write(json.dumps(r) + '\n')
-    print(f"current {current} jump {jump} tau {tau} use {use} rec {rec} filter {pf} off_latency {r['off_latency_ms']} pass {r['pass']} {r['pass_by_type']} pass_transient {r['pass_transient']} lamina {r['lamina_transient_by_type']} wall {r['wall']:.0f}s", flush=True)
-    for k in SHOW: print('  %-4s' % k, {x: round(y, 1) for x, y in R[k].items()}, flush=True)
+    print(f"current {current} jump {jump} tau {tau} use {use} rec {rec} filter {pf} off_latency {r['off_latency_ms']} pass {r['pass']} {r['pass_by_type']} pass_transient {r['pass_transient']} lamina {r['lamina_transient_by_type']} robust {r['lamina_robust_by_type']} dark {b.photoreceptor_dark_drive} bias {b.lamina_bias:.3f} wall {r['wall']:.0f}s", flush=True)
+    for k in R: print('  %-4s' % k, {x: round(y, 1) for x, y in R[k].items()}, flush=True)
     return r
 
 

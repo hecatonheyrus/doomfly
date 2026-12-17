@@ -89,8 +89,11 @@ def test_depression_kernel_is_skipped_when_use_is_zero():
 
 def _filter_stub(mode):
     from types import SimpleNamespace
-    return SimpleNamespace(photoreceptor_filter=mode, dt=.1, luminance=np.zeros(1, dtype=np.float32),
-                           retina_drive=np.zeros(1, dtype=np.float32))
+    from doom_learning_v7.brain import V7Brain
+    s = SimpleNamespace(photoreceptor_filter=mode, dt=.1, luminance=np.zeros(1, dtype=np.float32),
+                        retina_drive=np.zeros(1, dtype=np.float32), photoreceptor_dark_drive=0.)
+    s._saturate = lambda x: V7Brain._saturate(s, x)
+    return s
 
 
 def test_drive_filter_removes_the_light_off_delay():
@@ -111,3 +114,30 @@ def test_off_latency():
     x = [10] * 400; x[200:300] = [2] * 100; x[300:303] = [2, 2, 2]  # light lowers the rate; recovers 30 ms after off
     assert off_latency(x) == 30
     x[300:303] = [10, 10, 10]; assert off_latency(x) == 0
+
+
+def test_dark_drive_raises_only_the_dark_level():
+    from types import SimpleNamespace
+    from doom_learning_v7.brain import V7Brain
+    for d in (0., 8., 15.):
+        s = SimpleNamespace(photoreceptor_dark_drive=d)
+        x = np.array([0., .02, 1e6], dtype=np.float32); f = V7Brain._saturate(s, x)
+        np.testing.assert_allclose(f[[0, 2]], [d, 30.], rtol=1e-4)  # dark = d, saturated light unchanged
+        np.testing.assert_allclose(f[1], d + (30 - d) / 2, rtol=1e-4)  # half-saturation point unchanged
+
+
+def test_dark_drive_requires_drive_filter():
+    import pytest
+    from doom_learning_v7.brain import V7Brain
+    with pytest.raises(ValueError):
+        V7Brain(photoreceptor_dark_drive=8.)  # default filter is 'luminance'; checked before the graph loads
+
+
+def test_lamina_robust_needs_a_margin_beyond_late_dark_windows():
+    from doom_learning_v7.benchmark import lamina_robust
+    per10 = {k: [10] * 400 for k in ('L1', 'L2', 'L3')}
+    for k in ('L1', 'L2'): per10[k][200:300] = [6] * 100; per10[k][200:205] = [3] * 5
+    for k in per10: per10[k][300:305] = [12] * 5
+    assert lamina_robust(per10)['lamina_robust']
+    per10['L1'][350] = 30  # one late-dark window now exceeds off50
+    r = lamina_robust(per10); assert not r['lamina_robust'] and r['lamina_robust_by_type']['L2']

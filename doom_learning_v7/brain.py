@@ -22,6 +22,14 @@ and applies the same 10 ms smoothing to the drive, as a stand-in for transductio
 cell's response kinetics after it. No new parameter. Drosophila photoreceptor impulse time-to-peak is ~20-40 ms and bump
 duration ~10-50 ms (Juusola & Hardie 2001, J Gen Physiol 117:3, doi:10.1085/jgp.117.1.3); the 10 ms constant is kept as
 is, not fitted to these. Photoreceptor adaptation (steady state 39 +/- 9% of the dark maximum, same source) is not modelled.
+
+Fourth option (2026-12-17): photoreceptor_dark_drive d, only with photoreceptor_filter='drive'. Fly photoreceptor
+transmitter release "is tonic, even in dark" (Uusitalo, Juusola, Kouvalainen & Weckstrom 1995, J Neurophysiol 74:470,
+doi:10.1152/jn.1995.74.1.470, abstract). The drive becomes d + (30-d)*L/(0.02+L), so the light-saturated drive (30) is
+unchanged and only the dark level rises. With rest -52 mV and threshold -45 mV, d must exceed 7 for any dark spiking.
+The size of dark release relative to light-driven release has no source read, so d is a free parameter.
+lamina_bias: the constant current on L1, L2, L3, L5, which v6 passes as step(lamina_bias=12.). Here it becomes a brain
+attribute (default 12, equal to v6) so that it can be recalibrated when dark drive changes the lamina dark rates.
 """
 import ctypes as C, hashlib, json, math, subprocess, sys
 from pathlib import Path
@@ -51,9 +59,13 @@ def build():
 
 class V7Brain(VisualMemoryBrain):
     def __init__(self, *, lamina_adaptation_jump=0., lamina_adaptation_tau=100., depression_use=0., depression_tau=200.,
-                 photoreceptor_filter='luminance', **kwargs):
+                 photoreceptor_filter='luminance', photoreceptor_dark_drive=0., lamina_bias=12., **kwargs):
         if photoreceptor_filter not in ('luminance', 'drive'): raise ValueError("photoreceptor_filter must be 'luminance' or 'drive'")
+        if not np.isfinite(photoreceptor_dark_drive) or not 0 <= photoreceptor_dark_drive < 30: raise ValueError('Dark drive must be in [0, 30)')
+        if photoreceptor_dark_drive > 0 and photoreceptor_filter != 'drive': raise ValueError("Dark drive needs photoreceptor_filter='drive'")
+        if not np.isfinite(lamina_bias): raise ValueError('Invalid lamina bias')
         self.photoreceptor_filter = photoreceptor_filter
+        self.photoreceptor_dark_drive = float(photoreceptor_dark_drive); self.lamina_bias = float(lamina_bias)
         super().__init__(**kwargs)
         if not np.isfinite(lamina_adaptation_jump) or lamina_adaptation_jump < 0: raise ValueError('Invalid lamina adaptation jump')
         if not np.isfinite(lamina_adaptation_tau) or lamina_adaptation_tau <= 20: raise ValueError('Lamina adaptation tau must exceed 20 ms')
@@ -84,22 +96,31 @@ class V7Brain(VisualMemoryBrain):
                                       self.depress_pre.ctypes.data, self.depress_edge.ctypes.data, self.resource.ctypes.data,
                                       self.resource_last.ctypes.data, self.depression_use, self.depression_tau)
 
+    def _saturate(self, x):
+        f = 30 * x / (.02 + x); d = self.photoreceptor_dark_drive
+        return f if d == 0 else d + (30 - d) / 30 * f
+
+    def step(self, *args, **kwargs):
+        kwargs.setdefault('lamina_bias', self.lamina_bias)
+        return super().step(*args, **kwargs)
+
     def _retina_drive(self, light, steps):
         if self.photoreceptor_filter == 'luminance': return super()._retina_drive(light, steps)
         a = 1 - math.exp(-steps * self.dt / 10); x = np.clip(light, 0, 1)
         self.luminance += a * (x - self.luminance)  # kept for bookkeeping only; does not set the drive here
-        self.retina_drive += a * (30 * x / (.02 + x) - self.retina_drive)
+        self.retina_drive += a * (self._saturate(x) - self.retina_drive)
         return self.retina_drive
 
     def _r8_drive(self, values, duration_ms):
         if self.photoreceptor_filter == 'luminance': return super()._r8_drive(values, duration_ms)
         a = 1 - math.exp(-round(duration_ms / self.dt) * self.dt / 10)
         self.r8_light += a * (values - self.r8_light)
-        self.r8_drive_state += a * (30 * values / (.02 + values) - self.r8_drive_state)
+        self.r8_drive_state += a * (self._saturate(values) - self.r8_drive_state)
         return self.r8_drive_state.copy()
 
     def configuration_signature(self):
         from doom_learning.common import digest
-        return {**super().configuration_signature(), 'photoreceptor_filter': self.photoreceptor_filter, 'adapt_jump': digest(self.adapt_jump), 'adapt_class': digest(self.adapt_class),
+        return {**super().configuration_signature(), 'photoreceptor_filter': self.photoreceptor_filter,
+                'photoreceptor_dark_drive': self.photoreceptor_dark_drive, 'lamina_bias': self.lamina_bias, 'adapt_jump': digest(self.adapt_jump), 'adapt_class': digest(self.adapt_class),
                 'lamina_adaptation_tau': self.lamina_adaptation_tau, 'depress_edge': digest(self.depress_edge),
                 'depression_use': self.depression_use, 'depression_tau': self.depression_tau, 'kernel_sha256': self.build['source_sha256']}

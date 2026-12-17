@@ -42,11 +42,12 @@ def medulla_cells(b):
 
 
 def calibrated_brain(eta=.001, medulla_current=MEDULLA_CURRENT, lamina_adaptation_jump=0., lamina_adaptation_tau=100.,
-                     depression_use=0., depression_tau=200., photoreceptor_filter='luminance'):
+                     depression_use=0., depression_tau=200., photoreceptor_filter='luminance', photoreceptor_dark_drive=0., lamina_bias=12.):
     """lamina_adaptation_jump=0, depression_use=0 and photoreceptor_filter='luminance' (defaults) are the v7 medulla working
     point alone, on v6 dynamics."""
     b = v6_calibrated_brain(eta=eta, lamina_adaptation_jump=lamina_adaptation_jump, lamina_adaptation_tau=lamina_adaptation_tau,
-                            depression_use=depression_use, depression_tau=depression_tau, photoreceptor_filter=photoreceptor_filter)
+                            depression_use=depression_use, depression_tau=depression_tau, photoreceptor_filter=photoreceptor_filter,
+                            photoreceptor_dark_drive=photoreceptor_dark_drive, lamina_bias=lamina_bias)
     return apply_medulla(b, medulla_current)
 
 
