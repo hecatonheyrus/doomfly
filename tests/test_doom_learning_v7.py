@@ -91,7 +91,7 @@ def _filter_stub(mode):
     from types import SimpleNamespace
     from doom_learning_v7.brain import V7Brain
     s = SimpleNamespace(photoreceptor_filter=mode, dt=.1, luminance=np.zeros(1, dtype=np.float32),
-                        retina_drive=np.zeros(1, dtype=np.float32), photoreceptor_dark_drive=0.)
+                        retina_drive=np.zeros(1, dtype=np.float32), photoreceptor_dark_drive=0., antagonism_gain=0.)
     s._saturate = lambda x: V7Brain._saturate(s, x)
     return s
 
@@ -141,3 +141,24 @@ def test_lamina_robust_needs_a_margin_beyond_late_dark_windows():
     assert lamina_robust(per10)['lamina_robust']
     per10['L1'][350] = 30  # one late-dark window now exceeds off50
     r = lamina_robust(per10); assert not r['lamina_robust'] and r['lamina_robust_by_type']['L2']
+
+
+def test_antagonism_subtracts_presynaptically_and_undershoots_only_with_dark_drive():
+    from doom_learning_v7.brain import V7Brain
+    def trace(d, k, tau=30.):
+        s = _filter_stub('drive'); s.photoreceptor_dark_drive = d; s.antagonism_gain = k; s.antagonism_tau = tau
+        s.retina_drive = np.full(1, d, dtype=np.float32); s.antagonism = np.zeros(1, dtype=np.float32)
+        return [float(V7Brain._retina_drive(s, np.array([x], dtype=np.float32), 100)[0]) for x in [0.] * 20 + [1.] * 100 + [0.] * 100]
+    x = trace(10., .75); p = trace(10., 0.)
+    np.testing.assert_allclose(x[:20], 10., rtol=1e-5)  # nothing happens in the dark
+    assert x[20] == p[20]  # antagonism lags by one chunk
+    assert max(x[20:40]) > x[119] + 5  # on-transient
+    np.testing.assert_allclose(x[119], 10 + .25 * (p[119] - 10), rtol=1e-3)  # incomplete reset
+    assert min(x[120:]) < 5 and abs(x[-1] - 10) < .01  # off undershoot below the dark level, then recovery
+    assert min(p[120:]) >= 10 - 1e-4 and min(trace(0., .75)) == 0.  # none without antagonism; none below zero
+
+
+def test_antagonism_requires_drive_filter():
+    import pytest
+    from doom_learning_v7.brain import V7Brain
+    with pytest.raises(ValueError): V7Brain(antagonism_gain=.75)

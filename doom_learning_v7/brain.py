@@ -30,6 +30,17 @@ unchanged and only the dark level rises. With rest -52 mV and threshold -45 mV, 
 The size of dark release relative to light-driven release has no source read, so d is a free parameter.
 lamina_bias: the constant current on L1, L2, L3, L5, which v6 passes as step(lamina_bias=12.). Here it becomes a brain
 attribute (default 12, equal to v6) so that it can be recalibrated when dark drive changes the lamina dark rates.
+
+Fifth option (2026-12-17): antagonism_gain k and antagonism_tau, only with photoreceptor_filter='drive'. Laughlin & Osorio
+1989 (J Exp Biol 144:113, full text): antagonism acts "presynaptically to regulate transmitter release from
+photoreceptors"; a mechanism "subtracting directly from the potential at the receptor terminal" fits because it removes
+the background "without reducing the gain"; it "does not completely reset the level of synaptic activity". They argue
+against transmitter depletion (LMCs "respond reliably and consistently to rapidly repeated flashes").
+Here, for R1-R6 only: drive = max(0, p - k*a), with p the smoothed drive (dark level d included) and a following p - d
+with time constant antagonism_tau. a is 0 in the dark, so dark rates don't depend on k or tau. Within each 10 ms chunk the
+drive uses a from the end of the previous chunk (a lag of one chunk). The LIF photoreceptor stands for its terminal, so
+all its outputs are affected. Not modelled: lateral antagonism, and the slow (seconds) growth of antagonism with light.
+With k=0 the model equals v7 without the option.
 """
 import ctypes as C, hashlib, json, math, subprocess, sys
 from pathlib import Path
@@ -59,11 +70,16 @@ def build():
 
 class V7Brain(VisualMemoryBrain):
     def __init__(self, *, lamina_adaptation_jump=0., lamina_adaptation_tau=100., depression_use=0., depression_tau=200.,
-                 photoreceptor_filter='luminance', photoreceptor_dark_drive=0., lamina_bias=12., **kwargs):
+                 photoreceptor_filter='luminance', photoreceptor_dark_drive=0., lamina_bias=12.,
+                 antagonism_gain=0., antagonism_tau=30., **kwargs):
         if photoreceptor_filter not in ('luminance', 'drive'): raise ValueError("photoreceptor_filter must be 'luminance' or 'drive'")
         if not np.isfinite(photoreceptor_dark_drive) or not 0 <= photoreceptor_dark_drive < 30: raise ValueError('Dark drive must be in [0, 30)')
         if photoreceptor_dark_drive > 0 and photoreceptor_filter != 'drive': raise ValueError("Dark drive needs photoreceptor_filter='drive'")
         if not np.isfinite(lamina_bias): raise ValueError('Invalid lamina bias')
+        if not np.isfinite(antagonism_gain) or not 0 <= antagonism_gain <= 1: raise ValueError('Antagonism gain must be in [0, 1]')
+        if not np.isfinite(antagonism_tau) or antagonism_tau <= 0: raise ValueError('Antagonism tau must be positive')
+        if antagonism_gain > 0 and photoreceptor_filter != 'drive': raise ValueError("Antagonism needs photoreceptor_filter='drive'")
+        self.antagonism_gain = float(antagonism_gain); self.antagonism_tau = float(antagonism_tau)
         self.photoreceptor_filter = photoreceptor_filter
         self.photoreceptor_dark_drive = float(photoreceptor_dark_drive); self.lamina_bias = float(lamina_bias)
         super().__init__(**kwargs)
@@ -89,8 +105,9 @@ class V7Brain(VisualMemoryBrain):
         self.resource = np.ones(self.n, dtype=np.float32); self.resource_last = np.zeros(self.n, dtype=np.int64)
         for k in ('resource', 'resource_last'): self.fields.append(k); self.initial[k] = getattr(self, k).copy()
         self.retina_drive = np.zeros(len(self.retina), dtype=np.float32); self.r8_drive_state = np.zeros(len(self.r8), dtype=np.float32)
+        self.antagonism = np.zeros(len(self.retina), dtype=np.float32)
         if photoreceptor_filter == 'drive':
-            for k in ('retina_drive', 'r8_drive_state'): self.fields.append(k); self.initial[k] = getattr(self, k).copy()
+            for k in ('retina_drive', 'r8_drive_state', 'antagonism'): self.fields.append(k); self.initial[k] = getattr(self, k).copy()
         self._adv7 = adv
         self.advance = lambda *a: adv(*a, self.adapt_jump.ctypes.data, self.adapt_class.ctypes.data, self.lamina_adaptation_tau,
                                       self.depress_pre.ctypes.data, self.depress_edge.ctypes.data, self.resource.ctypes.data,
@@ -109,7 +126,10 @@ class V7Brain(VisualMemoryBrain):
         a = 1 - math.exp(-steps * self.dt / 10); x = np.clip(light, 0, 1)
         self.luminance += a * (x - self.luminance)  # kept for bookkeeping only; does not set the drive here
         self.retina_drive += a * (self._saturate(x) - self.retina_drive)
-        return self.retina_drive
+        if self.antagonism_gain == 0: return self.retina_drive
+        out = np.maximum(0, self.retina_drive - self.antagonism_gain * self.antagonism)
+        self.antagonism += (1 - math.exp(-steps * self.dt / self.antagonism_tau)) * (self.retina_drive - self.photoreceptor_dark_drive - self.antagonism)
+        return out
 
     def _r8_drive(self, values, duration_ms):
         if self.photoreceptor_filter == 'luminance': return super()._r8_drive(values, duration_ms)
@@ -121,6 +141,7 @@ class V7Brain(VisualMemoryBrain):
     def configuration_signature(self):
         from doom_learning.common import digest
         return {**super().configuration_signature(), 'photoreceptor_filter': self.photoreceptor_filter,
-                'photoreceptor_dark_drive': self.photoreceptor_dark_drive, 'lamina_bias': self.lamina_bias, 'adapt_jump': digest(self.adapt_jump), 'adapt_class': digest(self.adapt_class),
+                'photoreceptor_dark_drive': self.photoreceptor_dark_drive, 'lamina_bias': self.lamina_bias,
+                'antagonism_gain': self.antagonism_gain, 'antagonism_tau': self.antagonism_tau, 'adapt_jump': digest(self.adapt_jump), 'adapt_class': digest(self.adapt_class),
                 'lamina_adaptation_tau': self.lamina_adaptation_tau, 'depress_edge': digest(self.depress_edge),
                 'depression_use': self.depression_use, 'depression_tau': self.depression_tau, 'kernel_sha256': self.build['source_sha256']}
