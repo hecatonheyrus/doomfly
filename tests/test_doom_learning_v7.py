@@ -85,3 +85,29 @@ def test_depression_kernel_is_skipped_when_use_is_zero():
     src = Path(doom_learning_v7.__file__).with_name('kernel.cpp').read_text()
     assert 'if(depress_use>0.f && depress_pre[i])' in src
     assert '(depress_use>0.f && depress_edge[e])?weight[e]*resource_x:weight[e]' in src
+
+
+def _filter_stub(mode):
+    from types import SimpleNamespace
+    return SimpleNamespace(photoreceptor_filter=mode, dt=.1, luminance=np.zeros(1, dtype=np.float32),
+                           retina_drive=np.zeros(1, dtype=np.float32))
+
+
+def test_drive_filter_removes_the_light_off_delay():
+    from doom_learning_v6.brain import MemoryBrain
+    from doom_learning_v7.brain import V7Brain
+    old, new = _filter_stub('luminance'), _filter_stub('drive')
+    step_old = lambda x: float(MemoryBrain._retina_drive(old, np.array([x], dtype=np.float32), 100)[0])
+    step_new = lambda x: float(V7Brain._retina_drive(new, np.array([x], dtype=np.float32), 100)[0])
+    for _ in range(50): step_old(1.); step_new(1.)
+    assert step_old(1.) > 29 and step_new(1.) > 29  # same saturated level in steady light
+    off_old = [step_old(0.) for _ in range(4)]; off_new = [step_new(0.) for _ in range(4)]
+    assert off_old[2] > 20  # v6: still near full drive 30 ms after light-off
+    np.testing.assert_allclose(off_new, [29.41 * np.exp(-k) for k in range(1, 5)], rtol=1e-2)  # 10 ms decay of the drive
+
+
+def test_off_latency():
+    from doom_learning_v7.benchmark import off_latency
+    x = [10] * 400; x[200:300] = [2] * 100; x[300:303] = [2, 2, 2]  # light lowers the rate; recovers 30 ms after off
+    assert off_latency(x) == 30
+    x[300:303] = [10, 10, 10]; assert off_latency(x) == 0

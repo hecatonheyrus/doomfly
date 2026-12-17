@@ -13,8 +13,17 @@ mapped R8p/R8y) onto L1-L3. In the blowfly, the fast LMC on/off transient is mad
 photoreceptor adaptation (Juusola, Uusitalo & Weckstrom 1995, J Gen Physiol 105:117, doi:10.1085/jgp.105.1.117).
 depression_use (fraction of resource used per spike) and depression_tau (recovery, ms) have no quantitative source.
 With depression_use=0 the depression code is skipped and the model equals v7 without it.
+
+Third option (2026-12-17): photoreceptor_filter. v6 smooths the light (10 ms) and then saturates it,
+drive = 30*L_s/(0.02+L_s). Because the half-saturation (0.02) is far below a white frame (L = 1), the smoothed light must
+fall ~50-fold after light-off before the drive drops: ~40 ms of full drive in the dark (2026-12-16 10 ms benchmark).
+'luminance' (default) keeps that order and equals v7 without the option. 'drive' saturates the instantaneous light first
+and applies the same 10 ms smoothing to the drive, as a stand-in for transduction saturating on photon input with the
+cell's response kinetics after it. No new parameter. Drosophila photoreceptor impulse time-to-peak is ~20-40 ms and bump
+duration ~10-50 ms (Juusola & Hardie 2001, J Gen Physiol 117:3, doi:10.1085/jgp.117.1.3); the 10 ms constant is kept as
+is, not fitted to these. Photoreceptor adaptation (steady state 39 +/- 9% of the dark maximum, same source) is not modelled.
 """
-import ctypes as C, hashlib, json, subprocess, sys
+import ctypes as C, hashlib, json, math, subprocess, sys
 from pathlib import Path
 import numpy as np
 from doom_learning.common import OUT, save_json, annotations
@@ -41,7 +50,10 @@ def build():
 
 
 class V7Brain(VisualMemoryBrain):
-    def __init__(self, *, lamina_adaptation_jump=0., lamina_adaptation_tau=100., depression_use=0., depression_tau=200., **kwargs):
+    def __init__(self, *, lamina_adaptation_jump=0., lamina_adaptation_tau=100., depression_use=0., depression_tau=200.,
+                 photoreceptor_filter='luminance', **kwargs):
+        if photoreceptor_filter not in ('luminance', 'drive'): raise ValueError("photoreceptor_filter must be 'luminance' or 'drive'")
+        self.photoreceptor_filter = photoreceptor_filter
         super().__init__(**kwargs)
         if not np.isfinite(lamina_adaptation_jump) or lamina_adaptation_jump < 0: raise ValueError('Invalid lamina adaptation jump')
         if not np.isfinite(lamina_adaptation_tau) or lamina_adaptation_tau <= 20: raise ValueError('Lamina adaptation tau must exceed 20 ms')
@@ -64,13 +76,30 @@ class V7Brain(VisualMemoryBrain):
             if hit.any(): self.depress_edge[a:z] = hit; self.depress_pre[i] = 1
         self.resource = np.ones(self.n, dtype=np.float32); self.resource_last = np.zeros(self.n, dtype=np.int64)
         for k in ('resource', 'resource_last'): self.fields.append(k); self.initial[k] = getattr(self, k).copy()
+        self.retina_drive = np.zeros(len(self.retina), dtype=np.float32); self.r8_drive_state = np.zeros(len(self.r8), dtype=np.float32)
+        if photoreceptor_filter == 'drive':
+            for k in ('retina_drive', 'r8_drive_state'): self.fields.append(k); self.initial[k] = getattr(self, k).copy()
         self._adv7 = adv
         self.advance = lambda *a: adv(*a, self.adapt_jump.ctypes.data, self.adapt_class.ctypes.data, self.lamina_adaptation_tau,
                                       self.depress_pre.ctypes.data, self.depress_edge.ctypes.data, self.resource.ctypes.data,
                                       self.resource_last.ctypes.data, self.depression_use, self.depression_tau)
 
+    def _retina_drive(self, light, steps):
+        if self.photoreceptor_filter == 'luminance': return super()._retina_drive(light, steps)
+        a = 1 - math.exp(-steps * self.dt / 10); x = np.clip(light, 0, 1)
+        self.luminance += a * (x - self.luminance)  # kept for bookkeeping only; does not set the drive here
+        self.retina_drive += a * (30 * x / (.02 + x) - self.retina_drive)
+        return self.retina_drive
+
+    def _r8_drive(self, values, duration_ms):
+        if self.photoreceptor_filter == 'luminance': return super()._r8_drive(values, duration_ms)
+        a = 1 - math.exp(-round(duration_ms / self.dt) * self.dt / 10)
+        self.r8_light += a * (values - self.r8_light)
+        self.r8_drive_state += a * (30 * values / (.02 + values) - self.r8_drive_state)
+        return self.r8_drive_state.copy()
+
     def configuration_signature(self):
         from doom_learning.common import digest
-        return {**super().configuration_signature(), 'adapt_jump': digest(self.adapt_jump), 'adapt_class': digest(self.adapt_class),
+        return {**super().configuration_signature(), 'photoreceptor_filter': self.photoreceptor_filter, 'adapt_jump': digest(self.adapt_jump), 'adapt_class': digest(self.adapt_class),
                 'lamina_adaptation_tau': self.lamina_adaptation_tau, 'depress_edge': digest(self.depress_edge),
                 'depression_use': self.depression_use, 'depression_tau': self.depression_tau, 'kernel_sha256': self.build['source_sha256']}

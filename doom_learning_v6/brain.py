@@ -87,9 +87,9 @@ class MemoryBrain(NativeBrain):
         if light.shape!=(len(self.retina),) or not np.isfinite(light).all():raise ValueError('Invalid retinal input')
         steps=round(duration_ms/self.dt)
         if not math.isfinite(duration_ms) or steps<1 or not math.isfinite(lamina_bias):raise ValueError('Invalid interval/current')
-        self.luminance+=(1-math.exp(-steps*self.dt/10))*(np.clip(light,0,1)-self.luminance)
+        retina_drive=self._retina_drive(light,steps)
         self.drive.fill(0);self.drive[self.lamina]=lamina_bias
-        self.drive[self.retina]=30*self.luminance/(.02+self.luminance)
+        self.drive[self.retina]=retina_drive
         self.drive+=self.tonic
         if stimulation is not None:
             pulses=stimulation if isinstance(stimulation,list) else [stimulation]
@@ -111,6 +111,11 @@ class MemoryBrain(NativeBrain):
         elapsed=time.perf_counter()-start
         self.cursor=int(clock[0]);self.sim_ms=self.cursor*self.dt;self.total_spikes+=int(self.counts.sum())
         return self.counts.copy(),elapsed
+
+    def _retina_drive(self,light,steps):
+        # Hook (2026-12-17): unchanged v6 photoreceptor input, smooth luminance (10 ms) then saturate.
+        self.luminance+=(1-math.exp(-steps*self.dt/10))*(np.clip(light,0,1)-self.luminance)
+        return 30*self.luminance/(.02+self.luminance)
 
     def step(self,luminance,duration_ms,*,learning=False,stimulation=None,lamina_bias=12.):
         from .rule import advance

@@ -82,11 +82,16 @@ class VisualMemoryBrain(MemoryBrain):
         y=np.minimum((self.r8_uv[:,1]*(h-1)).astype(int),h-1)
         values=frame[y,x,self.r8_channel].astype(np.float32)/255
         values=np.where(values<=.04045,values/12.92,((values+.055)/1.055)**2.4)
-        self.r8_light+=(1-math.exp(-round(duration_ms/self.dt)*self.dt/10))*(values-self.r8_light)
+        r8_drive=self._r8_drive(values,duration_ms)
         extra=kwargs.pop('stimulation',None)
         pulses=[] if extra is None else list(extra) if isinstance(extra,list) else [extra]
-        pulses.append((self.r8,30*self.r8_light/(.02+self.r8_light)))
+        pulses.append((self.r8,r8_drive))
         return self.step(retinal_samples(frame,self.uv),duration_ms,stimulation=pulses,**kwargs)
+
+    def _r8_drive(self,values,duration_ms):
+        # Hook (2026-12-17): unchanged v6 R8 input, smooth light (10 ms) then saturate.
+        self.r8_light+=(1-math.exp(-round(duration_ms/self.dt)*self.dt/10))*(values-self.r8_light)
+        return 30*self.r8_light/(.02+self.r8_light)
 
     def configuration_signature(self):
         return {**super().configuration_signature(),**{k:digest(getattr(self,k)) for k in ['r8','r8_uv','r8_channel','corrected_edges']}}

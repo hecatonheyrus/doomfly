@@ -49,7 +49,25 @@ adaptation off. The use values span a weak to a strong depletion per spike; the 
 blowfly LMC transients (Juusola et al. 1995) up to slow recovery. Equivalence check first: 12:0:100:0:200 must
 reproduce the 10 ms run of 12:0:100 (fine.jsonl) spike for spike.
 
-Usage: python -m doom_learning_v7.benchmark [out.jsonl] [spec ...]; spec = current[:jump[:tau[:use[:rec]]]]
+Photoreceptor input order (2026-12-17, written before any run with it). brain.py photoreceptor_filter: 'luminance'
+(v6, spec field 0) smooths the light and then saturates it; 'drive' (spec field 1) saturates and then smooths the
+drive. Added measure, description only, no pass/fail: off-latency per lamina type = ms from light-off (bin 300) to the
+start of the first 10 ms bin at or after it whose count reaches the midpoint between the mean per-bin count over
+light_sustained (bins 220-299) and over late_dark (bins 320-399). None if never reached. Meaningful only when the
+light response is large: where sustained light is near the dark rate (strong depression) the midpoint is reached at
+once. (Computed on the stored 2026-12-17 runs after this text and the predictions were written: 50 ms for L1 with no
+depression; 10-50 ms under depression, falling as depression removes the light response.)
+Runs: (1) equivalence, 12:0:100:0:200:0 must reproduce 12:0:100:0:200 in depression.jsonl spike for spike (the v6
+hooks moved code); (2) 12:0:100:0:200:1, no depression; (3) the same 9 depression points as 2026-12-16, with field 1.
+Each is scored on the lamina check unchanged. Predictions, written before any run:
+  - L1 off-latency: about 40-50 ms with 'luminance' (stored runs), 20 ms or less with 'drive'.
+  - The lamina check still fails at every point: L1 off50 does not exceed the late_dark rate. Reason (inference):
+    photoreceptor drive is 0 in the dark, so photoreceptor -> L1 inhibition and its depression are both absent at
+    rest, and removing light can only return L1 to its dark rate, not above it. A pass would refute this.
+  - L1's on-transient under depression (2026-12-17 grid) persists, slightly slower to start (drive reaches 63% of
+    its final value in the first 10 ms, against ~99% with 'luminance').
+
+Usage: python -m doom_learning_v7.benchmark [out.jsonl] [spec ...]; spec = current[:jump[:tau[:use[:rec[:filter]]]]]
 """
 import json, sys, time, numpy as np
 from pathlib import Path
@@ -72,6 +90,14 @@ def rates(per, cells, per10=None):
     if per10 is not None:
         for k in per: R[k].update(on50=sum(per10[k][200:205]) / cells[k] / .05, off50=sum(per10[k][300:305]) / cells[k] / .05)
     return R
+
+
+def off_latency(x):
+    """ms from light-off to the first 10 ms bin reaching the midpoint of the sustained-light and late-dark counts."""
+    mid = (sum(x[220:300]) / 80 + sum(x[320:400]) / 80) / 2; up = mid >= sum(x[220:300]) / 80
+    for i in range(300, 400):
+        if (x[i] >= mid) if up else (x[i] <= mid): return (i - 300) * 10
+    return None
 
 
 def score(R):
@@ -98,9 +124,10 @@ def rescore(path):
         for k in ON: print('  %-4s' % k, {x: round(y, 1) for x, y in R[k].items()})
 
 
-def run(current, out, jump=0., tau=100., use=0., rec=200.):
+def run(current, out, jump=0., tau=100., use=0., rec=200., filt=0.):
+    pf = {0.: 'luminance', 1.: 'drive'}[filt]
     b = calibrated_brain(medulla_current=current, lamina_adaptation_jump=jump, lamina_adaptation_tau=tau,
-                         depression_use=use, depression_tau=rec); b.weights_frozen = True
+                         depression_use=use, depression_tau=rec, photoreceptor_filter=pf); b.weights_frozen = True
     t = annotations(b.ids).type.fillna('').to_numpy(); ix = {k: np.flatnonzero(t == k) for k in SHOW}
     dark, white = frame_for('black'), frame_for('white'); b.reset(); st = time.perf_counter()
     per10 = {k: [] for k in SHOW}  # spikes per 10 ms per type
@@ -109,13 +136,14 @@ def run(current, out, jump=0., tau=100., use=0., rec=200.):
         for k, v in ix.items(): per10[k].append(int(c[v].sum()))
     per = {k: [sum(x[i:i + 10]) for i in range(0, 400, 10)] for k, x in per10.items()}
     r = {'medulla_current': current, 'lamina_adaptation_jump': jump, 'lamina_adaptation_tau': tau, 'depression_use': use, 'depression_tau': rec,
-         'depressing_edges': int(b.depress_edge.sum()), 'preregistered': current == MEDULLA_CURRENT and jump == 0 and use == 0, 'cells': {k: len(v) for k, v in ix.items()},
+         'depressing_edges': int(b.depress_edge.sum()), 'preregistered': current == MEDULLA_CURRENT and jump == 0 and use == 0 and filt == 0, 'cells': {k: len(v) for k, v in ix.items()},
          'rates_hz': rates(per, {k: len(v) for k, v in ix.items()}, per10),
+         'photoreceptor_filter': pf, 'off_latency_ms': {k: off_latency(per10[k]) for k in ('L1', 'L2', 'L3')},
          'per_100ms': per, 'per_10ms': per10, 'wall': time.perf_counter() - st}
     R = r['rates_hz']
     r.update(score(R))
     with open(out, 'a') as f: f.write(json.dumps(r) + '\n')
-    print(f"current {current} jump {jump} tau {tau} use {use} rec {rec} pass {r['pass']} {r['pass_by_type']} pass_transient {r['pass_transient']} lamina {r['lamina_transient_by_type']} wall {r['wall']:.0f}s", flush=True)
+    print(f"current {current} jump {jump} tau {tau} use {use} rec {rec} filter {pf} off_latency {r['off_latency_ms']} pass {r['pass']} {r['pass_by_type']} pass_transient {r['pass_transient']} lamina {r['lamina_transient_by_type']} wall {r['wall']:.0f}s", flush=True)
     for k in SHOW: print('  %-4s' % k, {x: round(y, 1) for x, y in R[k].items()}, flush=True)
     return r
 
