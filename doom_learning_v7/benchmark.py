@@ -143,7 +143,7 @@ def run(current, out, jump=0., tau=100., use=0., rec=200., filt=0., brain=None, 
     t = annotations(b.ids).type.fillna('').to_numpy(); ix = {k: np.flatnonzero(t == k) for k in SHOW}
     ix['R1-6'] = np.asarray(b.retina); ix['R8'] = np.asarray(b.r8)  # light-driven photoreceptors, described only
     dark, white = frame_for('black'), frame_for('white'); b.reset(); st = time.perf_counter()
-    per10 = {k: [] for k in SHOW}  # spikes per 10 ms per type
+    per10 = {k: [] for k in ix}  # spikes per 10 ms per type
     for s in range(400):
         c, _ = b.rgb_step(white if 200 <= s < 300 else dark, 10, learning=False); c = np.asarray(c)
         for k, v in ix.items(): per10[k].append(int(c[v].sum()))
