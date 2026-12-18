@@ -162,3 +162,12 @@ def test_antagonism_requires_drive_filter():
     import pytest
     from doom_learning_v7.brain import V7Brain
     with pytest.raises(ValueError): V7Brain(antagonism_gain=.75)
+
+
+def test_antagonism_is_silent_while_dark_drive_rises_after_reset():
+    from doom_learning_v7.brain import V7Brain
+    def trace(k):
+        s = _filter_stub('drive'); s.photoreceptor_dark_drive = 7.5; s.antagonism_gain = k; s.antagonism_tau = 10.
+        s.antagonism = np.zeros(1, dtype=np.float32)  # retina_drive starts at 0, as after reset()
+        return [float(V7Brain._retina_drive(s, np.zeros(1, dtype=np.float32), 100)[0]) for _ in range(200)]
+    assert trace(.75) == trace(0.)

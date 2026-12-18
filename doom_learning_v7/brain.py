@@ -36,8 +36,8 @@ Fifth option (2026-12-17): antagonism_gain k and antagonism_tau, only with photo
 photoreceptors"; a mechanism "subtracting directly from the potential at the receptor terminal" fits because it removes
 the background "without reducing the gain"; it "does not completely reset the level of synaptic activity". They argue
 against transmitter depletion (LMCs "respond reliably and consistently to rapidly repeated flashes").
-Here, for R1-R6 only: drive = max(0, p - k*a), with p the smoothed drive (dark level d included) and a following p - d
-with time constant antagonism_tau. a is 0 in the dark, so dark rates don't depend on k or tau. Within each 10 ms chunk the
+Here, for R1-R6 only: drive = max(0, p - k*a), with p the smoothed drive (dark level d included) and a following
+max(0, p - d) with time constant antagonism_tau (the max only matters while p rises from 0 to d after a reset). a is 0 in the dark, so dark rates don't depend on k or tau. Within each 10 ms chunk the
 drive uses a from the end of the previous chunk (a lag of one chunk). The LIF photoreceptor stands for its terminal, so
 all its outputs are affected. Not modelled: lateral antagonism, and the slow (seconds) growth of antagonism with light.
 With k=0 the model equals v7 without the option.
@@ -128,7 +128,7 @@ class V7Brain(VisualMemoryBrain):
         self.retina_drive += a * (self._saturate(x) - self.retina_drive)
         if self.antagonism_gain == 0: return self.retina_drive
         out = np.maximum(0, self.retina_drive - self.antagonism_gain * self.antagonism)
-        self.antagonism += (1 - math.exp(-steps * self.dt / self.antagonism_tau)) * (self.retina_drive - self.photoreceptor_dark_drive - self.antagonism)
+        self.antagonism += (1 - math.exp(-steps * self.dt / self.antagonism_tau)) * (np.maximum(0, self.retina_drive - self.photoreceptor_dark_drive) - self.antagonism)
         return out
 
     def _r8_drive(self, values, duration_ms):

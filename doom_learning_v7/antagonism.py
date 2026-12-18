@@ -27,9 +27,15 @@ Predictions:
   3. d>0, k>0: a robust L1 off-overshoot at one or more points, larger for d = 10 than for d = 7.5.
   4. L1 keeps a sustained light response (light_sustained below late_dark) at every k>0 point, unlike strong depression.
 
+Bug fix, 2026-12-17, after the first d=7.5, k>0 run (0.75/10) had been seen: a followed p - d without a floor, so it went
+negative while p rose from 0 to d after reset, and the dark baseline differed slightly from the calibration (the assertion
+below stopped the job). a now follows max(0, p - d). That run is discarded as a result and repeated; k=0 and d=0 runs
+can't be affected and are kept. Grid, scoring and predictions are unchanged. A finished calibration in calib.jsonl is reused.
+
 Usage: python -m doom_learning_v7.antagonism out.jsonl calib.jsonl d:k:tau ...   (consecutive equal d share a calibration)
 """
 import json, sys
+from pathlib import Path
 from itertools import groupby
 from .calibration import calibrated_brain
 from . import benchmark
@@ -45,7 +51,13 @@ if __name__ == '__main__':
             def log(e, d=d):
                 with open(calib, 'a') as f: f.write(json.dumps({'spec': f'd={d}', **e}) + '\n')
             print(f'dark {d}: calibrating', flush=True)
-            best, (m, ss, r) = calibrate(b, log); cal = {'target_hz': TARGET, 'calibrated_hz': r, 'm': m, 'sum_sq_log_ratio': ss}
+            old = [json.loads(l) for l in open(calib)] if Path(calib).exists() else []
+            old = [e for e in old if e['spec'] == f'd={d}']
+            if old:  # same choice rule as calibrate(): smallest sum of squared log ratios
+                e = min(old, key=lambda e: sum(x * x for x in e['log_ratio'].values()))
+                best, m, r = e['lamina_bias'], e['m'], e['rates_hz']; ss = sum(x * x for x in e['log_ratio'].values()); b.lamina_bias = best
+            else: best, (m, ss, r) = calibrate(b, log)
+            cal = {'target_hz': TARGET, 'calibrated_hz': r, 'm': m, 'sum_sq_log_ratio': ss}
             print(f'  chosen bias {best:.3f} m {m:+.4f}', flush=True)
         for _, k, tau in group:
             b.antagonism_gain, b.antagonism_tau = k, tau
